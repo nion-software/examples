@@ -1,68 +1,82 @@
+"""Show how a plug-in adds a panel to Nion Swift, built with the declarative UI of nionui.
+
+The panel holds a line edit, whose text is logged when editing finishes, and a button which clears it.
+
+For the declarative UI in general, see the UI demo in nionui, ``nionui/nionui_app/nionui_examples/ui_demo``.
+"""
+
+from __future__ import annotations
+
 # standard libraries
 import gettext
 import logging
+import typing
 
 # third party libraries
 # None
 
 # local libraries
-# None
+from nion.swift import Facade
+from nion.swift import Panel
+from nion.swift import Workspace
+from nion.ui import Declarative
+
+if typing.TYPE_CHECKING:
+    from nion.swift import DocumentController
+    from nion.swift.model import Persistence
 
 _ = gettext.gettext
 
-
-class PanelExampleDelegate(object):
-
-    def __init__(self):
-        self.panel_id = "example-panel"
-        self.panel_name = _("Example")
-        self.panel_positions = ["left", "right"]
-        self.panel_position = "right"
-
-    def create_panel_widget(self, ui, document_controller):
-        column = ui.create_column_widget()
-
-        edit_row = ui.create_row_widget()
-        edit_row.add(ui.create_label_widget(_("Edit Field")))
-        edit_row.add_spacing(12)
-        edit_line_edit = ui.create_line_edit_widget()
-        def editing_finished(text):
-            logging.debug(text)
-            edit_line_edit.request_refocus()
-        edit_line_edit.on_editing_finished = editing_finished
-        edit_row.add(edit_line_edit)
-        edit_row.add_stretch()
-
-        button_row = ui.create_row_widget()
-        button_widget = ui.create_push_button_widget(_("Push Me"))
-        def button_clicked():
-            edit_line_edit.text = str()
-        button_widget.on_clicked = button_clicked
-        button_row.add(button_widget)
-        button_row.add_stretch()
-
-        column.add_spacing(8)
-        column.add(edit_row)
-        column.add(button_row)
-        column.add_spacing(8)
-        column.add_stretch()
-
-        return column
+PANEL_ID = "example-panel"
 
 
-class PanelExampleExtension(object):
+class PanelExampleHandler(Declarative.Handler):
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.__text = str()
+        u = Declarative.DeclarativeUI()
+        # "@binding(text)" binds the line edit to the text property below, in both directions.
+        line_edit = u.create_line_edit(text="@binding(text)", on_editing_finished="editing_finished")
+        edit_row = u.create_row(u.create_label(text=_("Edit Field")), u.create_spacing(12), line_edit, u.create_stretch())
+        button_row = u.create_row(u.create_push_button(text=_("Push Me"), on_clicked="button_clicked"), u.create_stretch())
+        self.ui_view = u.create_column(u.create_spacing(8), edit_row, button_row, u.create_spacing(8), u.create_stretch())
+
+    @property
+    def text(self) -> str:
+        return self.__text
+
+    @text.setter
+    def text(self, value: str) -> None:
+        self.__text = value
+        # tell the bound line edit that the text changed.
+        self.notify_property_changed("text")
+
+    def editing_finished(self, widget: Declarative.UIWidget, text: str) -> None:
+        logging.debug(text)
+        widget.request_refocus()
+
+    def button_clicked(self, widget: Declarative.UIWidget) -> None:
+        self.text = str()
+
+
+class PanelExample(Panel.Panel):
+
+    def __init__(self, document_controller: DocumentController.DocumentController, panel_id: str, properties: Persistence.PersistentDictType) -> None:
+        super().__init__(document_controller, panel_id, _("Example"))
+        self.widget = Declarative.DeclarativeWidget(document_controller.ui, document_controller.event_loop, PanelExampleHandler())
+
+
+class PanelExampleExtension:
 
     # required for Swift to recognize this as an extension class.
     extension_id = "nion.swift.examples.panel_example"
 
-    def __init__(self, api_broker):
-        # grab the api object.
-        api = api_broker.get_api(version="1", ui_version="1")
-        # be sure to keep a reference or it will be closed immediately.
-        self.__panel_ref = api.create_panel(PanelExampleDelegate())
+    def __init__(self, api_broker: Facade.APIBroker) -> None:
+        # check that this version of Swift provides the API; the panel itself does not use it.
+        api_broker.get_api(version="~1.0", ui_version="~1.0")
+        Workspace.WorkspaceManager().register_panel(PanelExample, PANEL_ID, _("Example"), ["left", "right"], "right")
 
-    def close(self):
-        # close will be called when the extension is unloaded. in turn, close any references so they get closed. this
-        # is not strictly necessary since the references will be deleted naturally when this object is deleted.
-        self.__panel_ref.close()
-        self.__panel_ref = None
+    def close(self) -> None:
+        # close is called when the extension is unloaded.
+        Workspace.WorkspaceManager().unregister_panel(PANEL_ID)
